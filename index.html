@@ -224,7 +224,7 @@ async function startCam(){
   if(stream){ try{ stream.getTracks().forEach(t=>t.stop()) }catch(e){} stream=null }
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ alertBox('このページではカメラが使えません。ChromeかSafariでこのページのURLを開いてください。'); return false }
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:30}},audio:true});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:true});
     $('cam').srcObject=stream;
     if(!stream.getAudioTracks().length) toast('マイクが使えません。設定アプリ→Chrome→マイクをオンに');
     return true;
@@ -293,7 +293,7 @@ $('rec').onclick=async e=>{
   mode='rec'; elapsed=leadStart(); rate=1; draw(); keepAwake();
   (cb=>cb())(()=>{
     chunks=[]; const type=pickType();
-    try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:3500000,audioBitsPerSecond:128000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
+    try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:6000000,audioBitsPerSecond:128000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
     recorder.ondataavailable=ev=>{ if(ev.data&&ev.data.size) chunks.push(ev.data) };
     recorder.onstop=finish;
     recorder.start(); startMeter(); watchCam(); recStart=Date.now();
