@@ -34,7 +34,7 @@ button:active{transform:scale(.96)}
 #rec{flex:none;margin-left:auto;width:68px;height:68px;border-radius:50%;background:transparent;border:4px solid #fff;padding:0;position:relative}
 #rec::after{content:"";position:absolute;inset:6px;border-radius:50%;background:#ff3b30;transition:.2s}
 #rec.on::after{inset:16px;border-radius:6px}
-#recdot{position:fixed;top:calc(10px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:none;align-items:center;gap:6px;font-size:14px;font-weight:700;background:rgba(0,0,0,.5);padding:5px 10px;border-radius:999px;z-index:5}
+#recdot{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom));right:max(14px,env(safe-area-inset-right));display:none;align-items:center;gap:6px;font-size:14px;font-weight:700;background:rgba(0,0,0,.5);padding:5px 10px;border-radius:999px;z-index:5}
 #meter{width:46px;height:8px;border-radius:4px;background:rgba(255,255,255,.25);overflow:hidden;margin-left:4px}#meter i{display:block;height:100%;width:0;background:#4cd964;transition:width .08s}
 #recdot::before{content:"";width:10px;height:10px;border-radius:50%;background:#ff3b30;animation:b 1s infinite}
 @keyframes b{50%{opacity:.2}}
@@ -180,6 +180,7 @@ function applyLook(){
   $('pbO').textContent=(+$('pb').value/10).toFixed(1)+'秒'; $('psO').textContent=(+$('ps').value/10).toFixed(1)+'秒'; $('pcO').textContent=(+$('pc').value/10).toFixed(1)+'秒';
 }
 const PADT=14;
+let PADH=PADT, BANDH=180;
 function padH(){ return (parseFloat(getComputedStyle($('band')).paddingTop)||0)+PADT }
 function guideY(){ return $('band').getBoundingClientRect().top + padH() + (+$('fs').value)*0.75 }
 function layout(){
@@ -189,20 +190,23 @@ function layout(){
   $('guide').style.top=(g - 11)+'px';
   document.documentElement.style.setProperty('--padTop',padH()+'px');
   const ps2=[...$('scroller').querySelectorAll('p')]; tops=ps2.map(p=>p.offsetTop); hs=ps2.map(p=>p.offsetHeight);
+  PADH=padH(); BANDH=$('band').getBoundingClientRect().height; LH=(+$('fs').value)*1.5; RISE=+$('rise').value/10;
 }
+let LH=51, RISE=2, lastSec=-1, lastY=null;
 let nowIdx=-1;
 function draw(){
   const et=Math.max(0,elapsed); let i=0; while(i<lines.length-1 && lines[i+1].t0<=et) i++;
   const l=lines[i]; if(!l) return;
   const f=l.dur>0?Math.min(1,(et-l.t0)/l.dur):1;
-  const pad=padH(), lh=(+$('fs').value)*1.5;
+  const pad=PADH, lh=LH;
   const y=(tops[i]||0)+(hs[i]||0)*f - pad - lh*0.4;
-  let off=0; const riseS=+$('rise').value/10, bandH=$('band').getBoundingClientRect().height;
+  let off=0; const riseS=RISE, bandH=BANDH;
   let bo=0;
   if(elapsed<0){ const p=Math.max(0,Math.min(1,(elapsed+riseS)/riseS)); const e=1-Math.pow(1-p,3); off=(bandH+20)*(1-e); bo=1-p }
-  $('blackout').style.opacity=(mode==='idle'&&!running&&elapsed<0)?0:bo;
-  $('scroller').style.transform='translateY('+(-Math.max(0,y)+off)+'px)';
+  const bov=(mode==='idle'&&!running&&elapsed<0)?0:bo; if($('blackout').style.opacity!=String(bov)) $('blackout').style.opacity=bov;
+  const ty=Math.round((-Math.max(0,y)+off)*2)/2; if(ty!==lastY){ $('scroller').style.transform='translate3d(0,'+ty+'px,0)'; lastY=ty }
   if(i!==nowIdx){ const ps=$('scroller').querySelectorAll('p'); ps.forEach(p=>p.classList.remove('now')); ps[i]&&ps[i].classList.add('now'); if(ps[i+1]&&lines[i].type!=='line')ps[i+1].classList.add('now'); nowIdx=i }
+  const sk=Math.floor(et)+(elapsed<0?-1000:0)+rate*1e6; if(sk===lastSec) return; lastSec=sk;
   $('time').innerHTML=fmt(et)+' / '+fmt(totalSec)+'<small>'+(elapsed<0?'まもなく開始':'残り '+fmt(totalSec-et))+(rate!==1?'　速さ '+Math.round(rate*100)+'%':'')+'</small>';
   $('bar').firstElementChild.style.width=Math.min(100,et/totalSec*100)+'%';
 }
@@ -220,7 +224,7 @@ async function startCam(){
   if(stream){ try{ stream.getTracks().forEach(t=>t.stop()) }catch(e){} stream=null }
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ alertBox('このページではカメラが使えません。ChromeかSafariでこのページのURLを開いてください。'); return false }
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:true});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:30}},audio:true});
     $('cam').srcObject=stream;
     if(!stream.getAudioTracks().length) toast('マイクが使えません。設定アプリ→Chrome→マイクをオンに');
     return true;
@@ -249,25 +253,36 @@ function startMeter(){
     wavRate=actx.sampleRate;
     if(!srcNode||srcStream!==stream){ srcNode=actx.createMediaStreamSource(stream); srcStream=stream }
     const src=srcNode;
-    sp=actx.createScriptProcessor(4096,1,1);
+    sp=actx.createScriptProcessor(16384,1,1);
     const mute=actx.createGain(); mute.gain.value=0;
     src.connect(sp); sp.connect(mute); mute.connect(actx.destination);
     wavOn=true; meterOn=true;
-    sp.onaudioprocess=ev=>{ if(!wavOn) return; const d=ev.inputBuffer.getChannelData(0); wavParts.push(new Float32Array(d));
-      let m=0; for(let i=0;i<d.length;i+=8){ const v=Math.abs(d[i]); if(v>m) m=v } if(m>peak) peak=m;
+    sp.onaudioprocess=ev=>{ if(!wavOn) return; const d=ev.inputBuffer.getChannelData(0); const q=new Int16Array(d.length); let m=0;
+      for(let i=0;i<d.length;i++){ let s=d[i]; if(s>1)s=1; else if(s<-1)s=-1; q[i]=s<0?s*0x8000:s*0x7fff; const a=s<0?-s:s; if(a>m) m=a }
+      wavParts.push(q); if(m>peak) peak=m;
       $('meter').firstElementChild.style.width=Math.min(100,m*250)+'%' };
   }catch(e){}
 }
 function makeWav(){
   let n=0; wavParts.forEach(p=>n+=p.length); if(!n) return null;
-  const buf=new ArrayBuffer(44+n*2), v=new DataView(buf);
+  const buf=new ArrayBuffer(44), v=new DataView(buf);
   const ws=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)) };
   ws(0,'RIFF'); v.setUint32(4,36+n*2,true); ws(8,'WAVE'); ws(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
   v.setUint32(24,wavRate,true); v.setUint32(28,wavRate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); ws(36,'data'); v.setUint32(40,n*2,true);
-  let o=44; wavParts.forEach(p=>{ for(let i=0;i<p.length;i++){ let s=Math.max(-1,Math.min(1,p[i])); v.setInt16(o,s<0?s*0x8000:s*0x7fff,true); o+=2 } });
-  return new Blob([buf],{type:'audio/wav'});
+  return new Blob([buf.slice(0,44),...wavParts],{type:'audio/wav'});
 }
 function releaseCam(){ meterOn=false; wavOn=false; try{ sp&&sp.disconnect() }catch(e){} sp=null }
+let camStalled=false;
+function watchCam(){
+  camStalled=false; const v=$('cam'); const vt=stream.getVideoTracks()[0];
+  if(vt){ vt.onmute=()=>{ if(recorder&&recorder.state==='recording'){ camStalled=true; toast('カメラの映像が止まりました') } }; vt.onended=vt.onmute }
+  if(!v.requestVideoFrameCallback) return;
+  let last=performance.now();
+  const cb=()=>{ last=performance.now(); if(recorder&&recorder.state==='recording') v.requestVideoFrameCallback(cb) };
+  v.requestVideoFrameCallback(cb);
+  const iv=setInterval(()=>{ if(!(recorder&&recorder.state==='recording')){ clearInterval(iv); return }
+    if(performance.now()-last>2500 && !camStalled){ camStalled=true; toast('カメラの映像が止まりました') } },1000);
+}
 function pickType(){ const c=['video/mp4','video/webm;codecs=vp8,opus','video/webm']; for(const t of c){ try{ if(MediaRecorder.isTypeSupported(t)) return t }catch(e){} } return '' }
 $('rec').onclick=async e=>{
   e.stopPropagation();
@@ -278,10 +293,10 @@ $('rec').onclick=async e=>{
   mode='rec'; elapsed=leadStart(); rate=1; draw(); keepAwake();
   (cb=>cb())(()=>{
     chunks=[]; const type=pickType();
-    try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:6000000,audioBitsPerSecond:128000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
+    try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:3500000,audioBitsPerSecond:128000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
     recorder.ondataavailable=ev=>{ if(ev.data&&ev.data.size) chunks.push(ev.data) };
     recorder.onstop=finish;
-    recorder.start(); startMeter(); recStart=Date.now();
+    recorder.start(); startMeter(); watchCam(); recStart=Date.now();
     $('rec').classList.add('on'); $('recdot').style.display='flex';
     lastTs=0; running=true;
   });
@@ -294,6 +309,7 @@ function finish(){
   $('out').src=url; $('dl').href=url;
   const ext=type.includes('webm')?'webm':'mp4';
   $('dl').download='speech.'+ext;
+  if(camStalled) setTimeout(()=>{ $('audioInfo').textContent+=' ※途中でカメラの映像が止まりました。' },0);
   $('doneInfo').textContent='長さ '+fmt((Date.now()-recStart)/1000)+'　サイズ '+(blob.size/1048576).toFixed(0)+'MB';
   wavBlob=makeWav();
   const pk=Math.min(100,Math.round(peak*100));
