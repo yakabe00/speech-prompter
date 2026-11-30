@@ -114,7 +114,9 @@ video#out{width:100%;border-radius:12px;background:#000;margin-top:10px}
   <h1>撮影できました</h1>
   <p class="note" id="doneInfo"></p>
   <video id="out" playsinline controls></video>
-  <button class="big" id="save">写真に保存 / 共有</button>
+  <p class="note" id="audioInfo"></p>
+  <button class="big" id="save">動画を写真に保存 / 共有</button>
+  <button class="sub" id="saveWav">声だけのファイルを保存（WAV）</button>
   <a id="dl" class="note" style="display:block;margin-top:10px;color:var(--acc)">うまく保存できない時はこちら（ファイルとして開く）</a>
   <button class="sub" id="again">撮り直す</button>
 </div></div>
@@ -133,7 +135,7 @@ ids.forEach(id=>{ const v=store.get(id,null); if(v!==null) $(id).value=v });
 $('text').value = store.get('text2', DEFAULT_TEXT);
 
 let lines=[], totalSec=300, elapsed=0, running=false, rate=1, lastTs=0, mode='idle';
-let stream=null, recorder=null, chunks=[], blob=null, recStart=0, wakeLock=null;
+let wavBlob=null, stream=null, recorder=null, chunks=[], blob=null, recStart=0, wakeLock=null;
 
 function parse(){
   const raw=$('text').value.replace(/\r/g,'').split('\n');
@@ -210,7 +212,8 @@ requestAnimationFrame(tick);
 function toast(t){ const m=$('msg'); m.textContent=t; m.style.display='block'; clearTimeout(toast.h); toast.h=setTimeout(()=>m.style.display='none',1400) }
 
 async function startCam(){
-  if(stream) return true;
+  if(stream && stream.getTracks().every(t=>t.readyState==='live')) { if(!$('cam').srcObject) $('cam').srcObject=stream; return true }
+  if(stream){ try{ stream.getTracks().forEach(t=>t.stop()) }catch(e){} stream=null }
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ alertBox('このページではカメラが使えません。SafariでこのページのURLを開いてください。'); return false }
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:true});
@@ -233,23 +236,39 @@ $('slower').onclick=e=>{ e.stopPropagation(); rate=Math.max(0.7,+(rate-0.05).toF
 $('faster').onclick=e=>{ e.stopPropagation(); rate=Math.min(1.4,+(rate+0.05).toFixed(2)); draw() };
 document.addEventListener('click',e=>{ if(e.target.closest('#hud,.sheet')) return; if(mode==='idle'&&!running) return; running=!running; lastTs=0; toast(running?'再開':'一時停止') });
 
-let actx=null, an=null, meterOn=false;
+let srcNode=null, srcStream=null, actx=null, meterOn=false, wavParts=[], wavRate=48000, peak=0, sp=null, wavOn=false;
+function ensureCtx(){ try{ if(!actx) actx=new (window.AudioContext||window.webkitAudioContext)(); if(actx.resume) actx.resume() }catch(e){} }
 function startMeter(){
+  peak=0; wavParts=[];
   try{
-    actx=actx||new (window.AudioContext||window.webkitAudioContext)(); actx.resume&&actx.resume();
-    const src=actx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
-    an=actx.createAnalyser(); an.fftSize=512; src.connect(an);
-    const buf=new Uint8Array(an.fftSize); meterOn=true; let quiet=0;
-    const loop=()=>{ if(!meterOn) return; an.getByteTimeDomainData(buf); let m=0; for(const v of buf) m=Math.max(m,Math.abs(v-128));
-      $('meter').firstElementChild.style.width=Math.min(100,m/50*100)+'%'; requestAnimationFrame(loop) };
-    loop();
+    ensureCtx(); if(!actx) return;
+    wavRate=actx.sampleRate;
+    if(!srcNode||srcStream!==stream){ srcNode=actx.createMediaStreamSource(stream); srcStream=stream }
+    const src=srcNode;
+    sp=actx.createScriptProcessor(4096,1,1);
+    const mute=actx.createGain(); mute.gain.value=0;
+    src.connect(sp); sp.connect(mute); mute.connect(actx.destination);
+    wavOn=true; meterOn=true;
+    sp.onaudioprocess=ev=>{ if(!wavOn) return; const d=ev.inputBuffer.getChannelData(0); wavParts.push(new Float32Array(d));
+      let m=0; for(let i=0;i<d.length;i+=8){ const v=Math.abs(d[i]); if(v>m) m=v } if(m>peak) peak=m;
+      $('meter').firstElementChild.style.width=Math.min(100,m*250)+'%' };
   }catch(e){}
 }
-function releaseCam(){ meterOn=false; try{ stream&&stream.getTracks().forEach(t=>t.stop()) }catch(e){} stream=null; $('cam').srcObject=null; try{ actx&&actx.close() }catch(e){} actx=null }
+function makeWav(){
+  let n=0; wavParts.forEach(p=>n+=p.length); if(!n) return null;
+  const buf=new ArrayBuffer(44+n*2), v=new DataView(buf);
+  const ws=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)) };
+  ws(0,'RIFF'); v.setUint32(4,36+n*2,true); ws(8,'WAVE'); ws(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,wavRate,true); v.setUint32(28,wavRate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); ws(36,'data'); v.setUint32(40,n*2,true);
+  let o=44; wavParts.forEach(p=>{ for(let i=0;i<p.length;i++){ let s=Math.max(-1,Math.min(1,p[i])); v.setInt16(o,s<0?s*0x8000:s*0x7fff,true); o+=2 } });
+  return new Blob([buf],{type:'audio/wav'});
+}
+function releaseCam(){ meterOn=false; wavOn=false; try{ sp&&sp.disconnect() }catch(e){} sp=null }
 function pickType(){ const c=['video/mp4','video/webm;codecs=vp8,opus','video/webm']; for(const t of c){ try{ if(MediaRecorder.isTypeSupported(t)) return t }catch(e){} } return '' }
 $('rec').onclick=async e=>{
   e.stopPropagation();
   if(recorder&&recorder.state==='recording'){ stopRec(); return }
+  ensureCtx();
   if(!(await startCam())) return;
   if(typeof MediaRecorder==='undefined') return toast('このiPhoneでは録画できません（iOSを更新してください）');
   mode='rec'; elapsed=leadStart(); rate=1; draw(); keepAwake();
@@ -263,7 +282,7 @@ $('rec').onclick=async e=>{
     lastTs=0; running=true;
   });
 };
-function stopRec(){ running=false; if(recorder&&recorder.state!=='inactive') recorder.stop(); $('rec').classList.remove('on'); $('recdot').style.display='none' }
+function stopRec(){ wavOn=false; running=false; if(recorder&&recorder.state!=='inactive') recorder.stop(); $('rec').classList.remove('on'); $('recdot').style.display='none' }
 function finish(){
   const type=(recorder.mimeType||'video/mp4').split(';')[0];
   blob=new Blob(chunks,{type});
@@ -272,6 +291,12 @@ function finish(){
   const ext=type.includes('webm')?'webm':'mp4';
   $('dl').download='speech.'+ext;
   $('doneInfo').textContent='長さ '+fmt((Date.now()-recStart)/1000)+'　サイズ '+(blob.size/1048576).toFixed(0)+'MB';
+  wavBlob=makeWav();
+  const pk=Math.min(100,Math.round(peak*100));
+  $('audioInfo').textContent= !wavBlob ? 'マイクの音を受け取れませんでした。設定アプリでSafariのマイクを許可してください。'
+     : (pk<2 ? 'マイクの音がほとんど入っていません（最大 '+pk+'%）。' : 'マイクの音は録れています（最大 '+pk+'%）。');
+  $('saveWav').style.display=wavBlob?'block':'none';
+  $('out').onloadedmetadata=()=>{ const at=$('out').audioTracks; if(at&&at.length===0) $('audioInfo').textContent+=' ※この動画には音声が入っていません。「声だけのファイル」を保存し、編集で動画と合わせてください。' };
   $('done').classList.add('show'); mode='idle'; releaseCam();
 }
 $('save').onclick=async()=>{
@@ -283,7 +308,13 @@ $('save').onclick=async()=>{
   }catch(e){ if(e.name==='AbortError') return }
   $('dl').click();
 };
-$('again').onclick=()=>{ startCam(); $('done').classList.remove('show'); elapsed=leadStart(); rate=1; draw() };
+$('saveWav').onclick=async()=>{
+  if(!wavBlob) return;
+  const file=new File([wavBlob],'表彰式スピーチ_声.wav',{type:'audio/wav'});
+  try{ if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); return } }catch(e){ if(e.name==='AbortError') return }
+  const a=document.createElement('a'); a.href=URL.createObjectURL(wavBlob); a.download='speech_voice.wav'; a.click();
+};
+$('again').onclick=()=>{ $('out').pause(); $('out').removeAttribute('src'); $('out').load(); $('done').classList.remove('show'); elapsed=leadStart(); rate=1; draw() };
 
 ids.forEach(id=>$(id).addEventListener('input',()=>{ store.set(id,$(id).value); parse() }));
 $('text').addEventListener('input',()=>{ store.set('text2',$('text').value); parse() });
