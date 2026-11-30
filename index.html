@@ -34,6 +34,7 @@ button:active{transform:scale(.96)}
 #rec::after{content:"";position:absolute;inset:6px;border-radius:50%;background:#ff3b30;transition:.2s}
 #rec.on::after{inset:16px;border-radius:6px}
 #recdot{position:fixed;top:calc(10px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:none;align-items:center;gap:6px;font-size:14px;font-weight:700;background:rgba(0,0,0,.5);padding:5px 10px;border-radius:999px;z-index:5}
+#meter{width:46px;height:8px;border-radius:4px;background:rgba(255,255,255,.25);overflow:hidden;margin-left:4px}#meter i{display:block;height:100%;width:0;background:#4cd964;transition:width .08s}
 #recdot::before{content:"";width:10px;height:10px;border-radius:50%;background:#ff3b30;animation:b 1s infinite}
 @keyframes b{50%{opacity:.2}}
 #count{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:150px;font-weight:800;text-shadow:0 4px 30px #000;z-index:6}
@@ -69,7 +70,7 @@ video#out{width:100%;border-radius:12px;background:#000;margin-top:10px}
 <div id="blackout"></div>
 <div id="band"><div id="scroller"></div></div>
 <div id="guide"></div>
-<div id="recdot">REC</div>
+<div id="recdot">REC<span id="meter"><i></i></span></div>
 <div id="count"></div>
 <div id="msg"></div>
 <div id="hud">
@@ -212,9 +213,11 @@ async function startCam(){
   if(stream) return true;
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ alertBox('このページではカメラが使えません。SafariでこのページのURLを開いてください。'); return false }
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:{echoCancellation:true,noiseSuppression:true}});
-    $('cam').srcObject=stream; return true;
-  }catch(e){ alertBox('カメラとマイクの使用を許可してください。（設定アプリ → Safari → カメラ／マイク）'); return false }
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:true});
+    $('cam').srcObject=stream;
+    if(!stream.getAudioTracks().length) toast('マイクが使えません。設定アプリ→Safari→マイクを「許可」に');
+    return true;
+  }catch(e){ try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true}); $('cam').srcObject=stream; return true }catch(e2){} alertBox('カメラとマイクの使用を許可してください。（設定アプリ → Safari → カメラ／マイク）'); return false }
 }
 function alertBox(t){ $('doneInfo').textContent=''; toast(t); }
 async function keepAwake(){ try{ if('wakeLock' in navigator) wakeLock=await navigator.wakeLock.request('screen') }catch(e){} }
@@ -230,7 +233,20 @@ $('slower').onclick=e=>{ e.stopPropagation(); rate=Math.max(0.7,+(rate-0.05).toF
 $('faster').onclick=e=>{ e.stopPropagation(); rate=Math.min(1.4,+(rate+0.05).toFixed(2)); draw() };
 document.addEventListener('click',e=>{ if(e.target.closest('#hud,.sheet')) return; if(mode==='idle'&&!running) return; running=!running; lastTs=0; toast(running?'再開':'一時停止') });
 
-function pickType(){ const c=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm']; for(const t of c){ try{ if(MediaRecorder.isTypeSupported(t)) return t }catch(e){} } return '' }
+let actx=null, an=null, meterOn=false;
+function startMeter(){
+  try{
+    actx=actx||new (window.AudioContext||window.webkitAudioContext)(); actx.resume&&actx.resume();
+    const src=actx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
+    an=actx.createAnalyser(); an.fftSize=512; src.connect(an);
+    const buf=new Uint8Array(an.fftSize); meterOn=true; let quiet=0;
+    const loop=()=>{ if(!meterOn) return; an.getByteTimeDomainData(buf); let m=0; for(const v of buf) m=Math.max(m,Math.abs(v-128));
+      $('meter').firstElementChild.style.width=Math.min(100,m/50*100)+'%'; requestAnimationFrame(loop) };
+    loop();
+  }catch(e){}
+}
+function releaseCam(){ meterOn=false; try{ stream&&stream.getTracks().forEach(t=>t.stop()) }catch(e){} stream=null; $('cam').srcObject=null; try{ actx&&actx.close() }catch(e){} actx=null }
+function pickType(){ const c=['video/mp4','video/webm;codecs=vp8,opus','video/webm']; for(const t of c){ try{ if(MediaRecorder.isTypeSupported(t)) return t }catch(e){} } return '' }
 $('rec').onclick=async e=>{
   e.stopPropagation();
   if(recorder&&recorder.state==='recording'){ stopRec(); return }
@@ -239,10 +255,10 @@ $('rec').onclick=async e=>{
   mode='rec'; elapsed=leadStart(); rate=1; draw(); keepAwake();
   (cb=>cb())(()=>{
     chunks=[]; const type=pickType();
-    try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:8000000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
+    try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:6000000,audioBitsPerSecond:128000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
     recorder.ondataavailable=ev=>{ if(ev.data&&ev.data.size) chunks.push(ev.data) };
     recorder.onstop=finish;
-    recorder.start(1000); recStart=Date.now();
+    recorder.start(); startMeter(); recStart=Date.now();
     $('rec').classList.add('on'); $('recdot').style.display='flex';
     lastTs=0; running=true;
   });
@@ -256,7 +272,7 @@ function finish(){
   const ext=type.includes('webm')?'webm':'mp4';
   $('dl').download='speech.'+ext;
   $('doneInfo').textContent='長さ '+fmt((Date.now()-recStart)/1000)+'　サイズ '+(blob.size/1048576).toFixed(0)+'MB';
-  $('done').classList.add('show'); mode='idle';
+  $('done').classList.add('show'); mode='idle'; releaseCam();
 }
 $('save').onclick=async()=>{
   if(!blob) return;
@@ -267,7 +283,7 @@ $('save').onclick=async()=>{
   }catch(e){ if(e.name==='AbortError') return }
   $('dl').click();
 };
-$('again').onclick=()=>{ $('done').classList.remove('show'); elapsed=leadStart(); rate=1; draw() };
+$('again').onclick=()=>{ startCam(); $('done').classList.remove('show'); elapsed=leadStart(); rate=1; draw() };
 
 ids.forEach(id=>$(id).addEventListener('input',()=>{ store.set(id,$(id).value); parse() }));
 $('text').addEventListener('input',()=>{ store.set('text2',$('text').value); parse() });
