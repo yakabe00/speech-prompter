@@ -11,6 +11,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
 #cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:#111}
+#blackout{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none}
 #band{position:fixed;left:0;right:0;top:0;height:var(--bandH,48%);background:rgba(0,0,0,var(--shade,.62));overflow:hidden;
   padding-top:env(safe-area-inset-top);mask-image:linear-gradient(#000 82%,transparent);-webkit-mask-image:linear-gradient(#000 82%,transparent)}
 #scroller{position:absolute;left:0;right:0;top:0;padding:0 max(22px,env(safe-area-inset-right)) 0 max(22px,env(safe-area-inset-left));will-change:transform}
@@ -58,6 +59,7 @@ video#out{width:100%;border-radius:12px;background:#000;margin-top:10px}
 </head>
 <body>
 <video id="cam" playsinline autoplay muted></video>
+<div id="blackout"></div>
 <div id="band"><div id="scroller"></div></div>
 <div id="guide"></div>
 <div id="recdot">REC</div>
@@ -78,6 +80,9 @@ video#out{width:100%;border-radius:12px;background:#000;margin-top:10px}
   <h2>長さ</h2>
   <div class="row"><label>仕上がりの長さ</label><input type="number" id="min" min="1" max="30" value="5">分<input type="number" id="sec" min="0" max="59" value="0">秒</div>
   <div class="pace" id="pace"></div>
+  <div class="row"><label>始まりの間（真っ黒）</label><input type="range" id="lead" min="0" max="15" value="3"><output id="leadO"></output></div>
+  <div class="row"><label>文字がせり上がる時間</label><input type="range" id="rise" min="5" max="40" value="20"><output id="riseO"></output></div>
+  <p class="note">録画を押すと、まず原稿のない真っ黒な画面が続き、そのあと文字が下から出てきます。5分はそこから数えます。</p>
   <h2>見やすさ</h2>
   <div class="row"><label>文字の大きさ</label><input type="range" id="fs" min="22" max="60" value="34"><output id="fsO"></output></div>
   <div class="row"><label>原稿エリアの高さ</label><input type="range" id="bh" min="25" max="80" value="45"><output id="bhO"></output></div>
@@ -94,7 +99,7 @@ video#out{width:100%;border-radius:12px;background:#000;margin-top:10px}
   <p class="note">書き換えた原稿はこのiPhoneに保存されます。「（ ）」で囲んだ行は黄色のト書きになり、読まずに間を取ります。</p>
   <button class="sub" id="reset">原稿を最初の状態に戻す</button>
   <h2>使い方</h2>
-  <p class="note">① iPhoneを横向き（または縦向き）にスタンドで固定し、カメラの近くの文字を読むと目線が自然になります。<br>② 赤いボタンで3秒カウントのあと録画とスクロールが始まります。<br>③ 画面をタップすると一時停止／再開。「−」「＋」で読む速さを少しだけ調整できます。<br>④ 終わったら赤いボタンで停止 →「写真に保存」。</p>
+  <p class="note">① iPhoneを横向き（または縦向き）にスタンドで固定し、カメラの近くの文字を読むと目線が自然になります。<br>② 赤いボタンですぐ録画が始まり、真っ黒な間のあと原稿が下から出てきます。<br>③ 画面をタップすると一時停止／再開。「−」「＋」で読む速さを少しだけ調整できます。<br>④ 終わったら赤いボタンで停止 →「写真に保存」。</p>
 </div></div>
 
 <div class="sheet" id="done"><div class="card">
@@ -115,7 +120,7 @@ const store = { get(k,d){ try{ const v=localStorage.getItem('pp_'+k); return v==
 const fmt = s => { s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0') };
 
 // ---- 設定の読み込み
-const ids=['min','sec','fs','bh','sh','pb','ps','pc'];
+const ids=['min','sec','fs','bh','sh','pb','ps','pc','lead','rise'];
 ids.forEach(id=>{ const v=store.get(id,null); if(v!==null) $(id).value=v });
 $('text').value = store.get('text2', DEFAULT_TEXT);
 
@@ -160,6 +165,7 @@ function applyLook(){
   r.setProperty('--bandH',$('bh').value+'%');
   r.setProperty('--shade',(+$('sh').value/100).toFixed(2));
   $('fsO').textContent=$('fs').value+'px'; $('bhO').textContent=$('bh').value+'%'; $('shO').textContent=$('sh').value+'%';
+  $('leadO').textContent=$('lead').value+'秒'; $('riseO').textContent=(+$('rise').value/10).toFixed(1)+'秒';
   $('pbO').textContent=(+$('pb').value/10).toFixed(1)+'秒'; $('psO').textContent=(+$('ps').value/10).toFixed(1)+'秒'; $('pcO').textContent=(+$('pc').value/10).toFixed(1)+'秒';
 }
 function guideY(){ const b=$('band').getBoundingClientRect(); return b.top+ Math.min(b.height*0.32, b.height-60) }
@@ -172,18 +178,22 @@ function layout(){
 }
 let nowIdx=-1;
 function draw(){
-  let i=0; while(i<lines.length-1 && lines[i+1].t0<=elapsed) i++;
+  const et=Math.max(0,elapsed); let i=0; while(i<lines.length-1 && lines[i+1].t0<=et) i++;
   const l=lines[i]; if(!l) return;
-  const f=l.dur>0?Math.min(1,(elapsed-l.t0)/l.dur):1;
+  const f=l.dur>0?Math.min(1,(et-l.t0)/l.dur):1;
   const pad=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--padTop'))||0;
   const y=(tops[i]||0)+(hs[i]||0)*f - pad - (+$('fs').value)*0.75;
-  $('scroller').style.transform='translateY('+(-Math.max(0,y))+'px)';
+  let off=0; const riseS=+$('rise').value/10, bandH=$('band').getBoundingClientRect().height;
+  let bo=0;
+  if(elapsed<0){ const p=Math.max(0,Math.min(1,(elapsed+riseS)/riseS)); const e=1-Math.pow(1-p,3); off=(bandH+20)*(1-e); bo=1-p }
+  $('blackout').style.opacity=(mode==='idle'&&!running&&elapsed<0)?0:bo;
+  $('scroller').style.transform='translateY('+(-Math.max(0,y)+off)+'px)';
   if(i!==nowIdx){ const ps=$('scroller').querySelectorAll('p'); ps.forEach(p=>p.classList.remove('now')); ps[i]&&ps[i].classList.add('now'); if(ps[i+1]&&lines[i].type!=='line')ps[i+1].classList.add('now'); nowIdx=i }
-  $('time').innerHTML=fmt(elapsed)+' / '+fmt(totalSec)+'<small>残り '+fmt(totalSec-elapsed)+(rate!==1?'　速さ '+Math.round(rate*100)+'%':'')+'</small>';
-  $('bar').firstElementChild.style.width=Math.min(100,elapsed/totalSec*100)+'%';
+  $('time').innerHTML=fmt(et)+' / '+fmt(totalSec)+'<small>'+(elapsed<0?'まもなく開始':'残り '+fmt(totalSec-et))+(rate!==1?'　速さ '+Math.round(rate*100)+'%':'')+'</small>';
+  $('bar').firstElementChild.style.width=Math.min(100,et/totalSec*100)+'%';
 }
 function tick(ts){
-  if(running){ if(lastTs) elapsed+= (ts-lastTs)/1000*rate; lastTs=ts;
+  if(running){ if(lastTs) elapsed+= (ts-lastTs)/1000*(elapsed<0?1:rate); lastTs=ts;
     if(elapsed>=totalSec){ elapsed=totalSec; running=false; if(mode==='practice') toast('おつかれさまでした'); }
     draw(); }
   requestAnimationFrame(tick);
@@ -201,11 +211,12 @@ async function startCam(){
 }
 function alertBox(t){ $('doneInfo').textContent=''; toast(t); }
 async function keepAwake(){ try{ if('wakeLock' in navigator) wakeLock=await navigator.wakeLock.request('screen') }catch(e){} }
+function leadStart(){ return -((+$('lead').value)+(+$('rise').value/10)) }
 function closeSettings(){ ids.forEach(id=>store.set(id,$(id).value)); store.set('text2',$('text').value); parse(); $('settings').classList.remove('show'); setTimeout(()=>{layout();draw()},50) }
 function countdown(n,cb){ const c=$('count'); c.style.display='flex'; c.textContent=n; const h=setInterval(()=>{ n--; if(n<=0){ clearInterval(h); c.style.display='none'; cb() } else c.textContent=n },1000) }
 
-$('practice').onclick=async()=>{ closeSettings(); mode='practice'; elapsed=0; rate=1; draw(); startCam(); keepAwake(); countdown(3,()=>{ lastTs=0; running=true }) };
-$('ready').onclick=async()=>{ closeSettings(); mode='idle'; elapsed=0; rate=1; draw(); if(await startCam()) toast('赤いボタンで撮影スタート'); keepAwake() };
+$('practice').onclick=async()=>{ closeSettings(); mode='practice'; elapsed=leadStart(); rate=1; draw(); startCam(); keepAwake(); lastTs=0; running=true };
+$('ready').onclick=async()=>{ closeSettings(); mode='idle'; elapsed=leadStart(); rate=1; draw(); if(await startCam()) toast('赤いボタンで撮影スタート'); keepAwake() };
 $('setBtn').onclick=()=>{ if(recorder&&recorder.state==='recording') return toast('撮影中は設定を開けません'); running=false; $('settings').classList.add('show') };
 $('reset').onclick=()=>{ $('text').value=DEFAULT_TEXT; store.set('text2',DEFAULT_TEXT); parse() };
 $('slower').onclick=e=>{ e.stopPropagation(); rate=Math.max(0.7,+(rate-0.05).toFixed(2)); draw() };
@@ -218,8 +229,8 @@ $('rec').onclick=async e=>{
   if(recorder&&recorder.state==='recording'){ stopRec(); return }
   if(!(await startCam())) return;
   if(typeof MediaRecorder==='undefined') return toast('このiPhoneでは録画できません（iOSを更新してください）');
-  mode='rec'; elapsed=0; rate=1; draw(); keepAwake();
-  countdown(3,()=>{
+  mode='rec'; elapsed=leadStart(); rate=1; draw(); keepAwake();
+  (cb=>cb())(()=>{
     chunks=[]; const type=pickType();
     try{ recorder=new MediaRecorder(stream, type?{mimeType:type,videoBitsPerSecond:8000000}:{}) }catch(err){ recorder=new MediaRecorder(stream) }
     recorder.ondataavailable=ev=>{ if(ev.data&&ev.data.size) chunks.push(ev.data) };
@@ -249,7 +260,7 @@ $('save').onclick=async()=>{
   }catch(e){ if(e.name==='AbortError') return }
   $('dl').click();
 };
-$('again').onclick=()=>{ $('done').classList.remove('show'); elapsed=0; rate=1; draw() };
+$('again').onclick=()=>{ $('done').classList.remove('show'); elapsed=leadStart(); rate=1; draw() };
 
 ids.forEach(id=>$(id).addEventListener('input',()=>{ store.set(id,$(id).value); parse() }));
 $('text').addEventListener('input',()=>{ store.set('text2',$('text').value); parse() });
