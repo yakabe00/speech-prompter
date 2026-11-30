@@ -11,7 +11,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{touch-action:manipulation;-webkit-text-size-adjust:100%;margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
 #cam,#band,#blackout,#count{touch-action:none}
-#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);background:#111}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;transform:scaleX(-1);background:#111}
 #blackout{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none}
 #band{position:fixed;left:0;right:0;top:0;height:calc(env(safe-area-inset-top) + var(--bandPx,180px));background:rgba(0,0,0,var(--shade,.62));overflow:hidden;
   padding-top:env(safe-area-inset-top)}
