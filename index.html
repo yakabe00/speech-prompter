@@ -23,15 +23,15 @@ html,body{touch-action:manipulation;-webkit-text-size-adjust:100%;margin:0;heigh
 #scroller p.sep{height:calc(var(--fs,34px)*.6);opacity:0}
 #scroller .pad{height:var(--padTop,30px)}
 #guide{position:fixed;left:0;width:10px;height:0;top:0;border:11px solid transparent;border-left-color:var(--acc);border-right:0;pointer-events:none}
-#hud{position:fixed;left:0;right:0;bottom:0;max-width:100vw;padding:10px max(14px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
+#hud{position:fixed;left:0;right:0;bottom:0;max-width:100vw;overflow:hidden;flex-wrap:nowrap;padding:10px max(14px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));
   display:flex;align-items:center;gap:10px;background:linear-gradient(transparent,rgba(0,0,0,.75))}
-#time{flex:none;font:600 20px/1 -apple-system,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+#time{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 20px/1 -apple-system,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
 #time small{display:block;font-size:12px;font-weight:500;opacity:.8;margin-top:4px}
 #bar{flex:1;min-width:20px;height:6px;background:rgba(255,255,255,.25);border-radius:3px;overflow:hidden}
 #bar i{display:block;height:100%;width:0;background:var(--acc)}
 button{flex:none;white-space:nowrap;font:inherit;color:#fff;background:rgba(255,255,255,.16);border:0;border-radius:999px;min-width:48px;height:48px;padding:0 14px;font-size:16px;font-weight:600}
 button:active{transform:scale(.96)}
-#rec{width:68px;height:68px;border-radius:50%;background:transparent;border:4px solid #fff;padding:0;position:relative}
+#rec{flex:none;margin-left:auto;width:68px;height:68px;border-radius:50%;background:transparent;border:4px solid #fff;padding:0;position:relative}
 #rec::after{content:"";position:absolute;inset:6px;border-radius:50%;background:#ff3b30;transition:.2s}
 #rec.on::after{inset:16px;border-radius:6px}
 #recdot{position:fixed;top:calc(10px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:none;align-items:center;gap:6px;font-size:14px;font-weight:700;background:rgba(0,0,0,.5);padding:5px 10px;border-radius:999px;z-index:5}
@@ -218,13 +218,13 @@ function toast(t){ const m=$('msg'); m.textContent=t; m.style.display='block'; c
 async function startCam(){
   if(stream && stream.getTracks().every(t=>t.readyState==='live')) { if(!$('cam').srcObject) $('cam').srcObject=stream; return true }
   if(stream){ try{ stream.getTracks().forEach(t=>t.stop()) }catch(e){} stream=null }
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ alertBox('このページではカメラが使えません。SafariでこのページのURLを開いてください。'); return false }
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){ alertBox('このページではカメラが使えません。ChromeかSafariでこのページのURLを開いてください。'); return false }
   try{
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}},audio:true});
     $('cam').srcObject=stream;
-    if(!stream.getAudioTracks().length) toast('マイクが使えません。設定アプリ→Safari→マイクを「許可」に');
+    if(!stream.getAudioTracks().length) toast('マイクが使えません。設定アプリ→Chrome→マイクをオンに');
     return true;
-  }catch(e){ try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true}); $('cam').srcObject=stream; return true }catch(e2){} alertBox('カメラとマイクの使用を許可してください。（設定アプリ → Safari → カメラ／マイク）'); return false }
+  }catch(e){ try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true}); $('cam').srcObject=stream; return true }catch(e2){} alertBox('カメラとマイクの使用を許可してください。（設定アプリ → Chrome → カメラ／マイクをオン）'); return false }
 }
 function alertBox(t){ $('doneInfo').textContent=''; toast(t); }
 async function keepAwake(){ try{ if('wakeLock' in navigator) wakeLock=await navigator.wakeLock.request('screen') }catch(e){} }
@@ -297,7 +297,7 @@ function finish(){
   $('doneInfo').textContent='長さ '+fmt((Date.now()-recStart)/1000)+'　サイズ '+(blob.size/1048576).toFixed(0)+'MB';
   wavBlob=makeWav();
   const pk=Math.min(100,Math.round(peak*100));
-  $('audioInfo').textContent= !wavBlob ? 'マイクの音を受け取れませんでした。設定アプリでSafariのマイクを許可してください。'
+  $('audioInfo').textContent= !wavBlob ? 'マイクの音を受け取れませんでした。設定アプリ → Chrome → マイクをオンにしてください。'
      : (pk<2 ? 'マイクの音がほとんど入っていません（最大 '+pk+'%）。' : 'マイクの音は録れています（最大 '+pk+'%）。');
   $('saveWav').style.display=wavBlob?'block':'none';
   $('out').onloadedmetadata=()=>{ const at=$('out').audioTracks; if(at&&at.length===0) $('audioInfo').textContent+=' ※この動画には音声が入っていません。「声だけのファイル」を保存し、編集で動画と合わせてください。' };
